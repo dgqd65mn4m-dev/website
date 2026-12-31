@@ -1,0 +1,1886 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl"><head><script data-bard-client-injected="true">
+  document.addEventListener('input', (event) => {
+    if (event.target && (event.target.isContentEditable || event.target.hasAttribute('contenteditable'))) {
+      const clonedDoc = document.cloneNode(true);
+      const injectedScripts = clonedDoc.querySelectorAll('[data-bard-client-injected="true"]');
+      injectedScripts.forEach(el => el.remove());
+      window.parent.postMessage({
+        type: 'inlineEdit',
+        html: '<!DOCTYPE html>\n' + clonedDoc.documentElement.outerHTML
+      }, '*');
+    }
+  });
+</script><script data-bard-client-injected="true">(function(){'use strict';window.addEventListener("message",a=>{a.data&&a.data.type==="SUPPLEMENTAL_DATA_UPDATE"&&window.dispatchEvent(new CustomEvent("supplementaldataupdate",{detail:a.data.data}))});}).call(this);
+</script><script data-bard-client-injected="true">(function() {
+  const SCROLL_KEYS = new Set([
+    'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+    ' ', 'Spacebar', 'PageUp', 'PageDown', 'Home', 'End',
+  ]);
+  const HORIZONTAL_KEYS = new Set(['ArrowLeft', 'ArrowRight']);
+
+  function isTextEntryTarget(target) {
+    if (!target) return false;
+    const tagName = target.tagName;
+    return tagName === 'INPUT' || tagName === 'TEXTAREA' ||
+        tagName === 'SELECT' || target.isContentEditable === true;
+  }
+
+  // An element absorbs the key only if it both overflows on the axis being
+  // scrolled and is configured to scroll on that axis. The cheap dimension
+  // test runs first because getComputedStyle forces a style recalc, and this
+  // runs on every keypress. Each axis is read from its own longhand: the
+  // 'overflow' shorthand serializes as two values when the axes differ, which
+  // is the common 'overflow-x: hidden; overflow-y: auto' pane.
+  function canScroll(node, horizontal) {
+    const overflows = horizontal ? node.scrollWidth > node.clientWidth
+                                 : node.scrollHeight > node.clientHeight;
+    if (!overflows) return false;
+    const style = window.getComputedStyle(node);
+    const overflow = horizontal ? style.overflowX : style.overflowY;
+    return overflow === 'auto' || overflow === 'scroll';
+  }
+
+  // Walks up from the event target so nested scrollers keep their behavior.
+  // <body> is included because pages that pin the root height make it the
+  // scroll container.
+  function hasScrollableAncestor(target, horizontal) {
+    let node = target;
+    while (node && node !== document.documentElement) {
+      if (canScroll(node, horizontal)) return true;
+      node = node.parentElement;
+    }
+    return false;
+  }
+
+  function rootCanScroll(horizontal) {
+    const scroller = document.scrollingElement || document.documentElement;
+    if (!scroller) return false;
+    // Tolerate a pixel of rounding so subpixel layouts do not look scrollable.
+    return horizontal ? scroller.scrollWidth > window.innerWidth + 1
+                      : scroller.scrollHeight > window.innerHeight + 1;
+  }
+
+  window.addEventListener('keydown', function(event) {
+    if (!SCROLL_KEYS.has(event.key)) return;
+    if (event.defaultPrevented) return;
+    // Alt and Meta turn arrows into browser history navigation, and Ctrl is
+    // reserved for shortcuts, so none of them are scroll intent.
+    if (event.altKey || event.metaKey || event.ctrlKey) return;
+
+    const target = event.target;
+    if (isTextEntryTarget(target)) return;
+
+    // Anything that can still absorb the scroll gets to keep it.
+    const horizontal = HORIZONTAL_KEYS.has(event.key);
+    if (rootCanScroll(horizontal)) return;
+    if (hasScrollableAncestor(target, horizontal)) return;
+
+    event.preventDefault();
+  }, {capture: true, passive: false});
+})();</script><script data-bard-client-injected="true">
+let realOriginalGetUserMedia = null;
+if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+  realOriginalGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+}
+
+(function() {
+  if (navigator.mediaDevices && navigator.mediaDevices.__proto__) {
+    try {
+      Object.defineProperty(navigator.mediaDevices.__proto__, 'getUserMedia', {
+        get: function() {
+          return undefined; // Or throw an error
+        },
+        configurable: false
+      });
+    } catch (error) {
+      console.error("Error defining prototype getter:", error);
+    }
+  }
+})();
+
+(function() {
+  const pendingMediaResolvers = {};
+  let nextMediaPromiseId = 0;
+
+  function requestMediaPermissions(constraints) {
+    const mediaPromiseId = nextMediaPromiseId++;
+    const promise = new Promise((resolve, reject) => {
+      pendingMediaResolvers[mediaPromiseId] = (granted) => {
+        delete pendingMediaResolvers[mediaPromiseId];
+        resolve(granted);
+      };
+    });
+
+    window.parent.postMessage({
+      type: 'requestMediaPermission',
+      constraints: constraints,
+      promiseId: mediaPromiseId,
+    }, '*');
+
+    return promise;
+  }
+
+  let originalGetUserMedia = realOriginalGetUserMedia;
+
+  function interceptGetUserMedia() {
+    if (navigator.mediaDevices) {
+      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+        value: function(constraints) {
+          return requestMediaPermissions(constraints).then((granted) => {
+            if (granted) {
+              if (originalGetUserMedia) {
+                return originalGetUserMedia(constraints);
+              } else {
+                throw new Error("Original getUserMedia not available.");
+              }
+            } else {
+              throw new DOMException('Permission denied', 'NotAllowedError');
+            }
+          });
+        },
+        writable: false,
+        configurable: false
+      });
+    }
+  }
+
+  interceptGetUserMedia();
+
+  const observer = new MutationObserver(function(mutationsList, observer) {
+    for (const mutation of mutationsList) {
+      if (mutation.type === 'reconfigured' && mutation.name === 'getUserMedia' && mutation.object === navigator.mediaDevices) {
+        interceptGetUserMedia();
+      } else if (mutation.type === 'attributes' && mutation.attributeName === 'getUserMedia' && mutation.target === navigator.mediaDevices) {
+        interceptGetUserMedia();
+      } else if (mutation.type === 'childList' && mutation.addedNodes) {
+        mutation.addedNodes.forEach(node => {
+          if (node === navigator.mediaDevices) {
+            interceptGetUserMedia();
+          }
+        });
+      }
+    }
+  });
+
+  function interceptSpeechRecognition() {
+    if (!window.SpeechRecognition && !window.webkitSpeechRecognition) {
+      return;
+    }
+
+    const OriginalSpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    const SpeechRecognitionWrapper = function(...args) {
+      const recognizer = new OriginalSpeechRecognition(...args);
+      const originalStart = recognizer.start.bind(recognizer);
+
+      recognizer.start = function() {
+        requestMediaPermissions({ audio: true }).then(granted => {
+          if (granted) {
+            originalStart();
+          } else {
+            const errorEvent = new SpeechRecognitionErrorEvent('error');
+            errorEvent.error = 'not-allowed'; // This is the standard error for permission denial.
+            recognizer.dispatchEvent(errorEvent);
+          }
+        });
+      };
+
+      return recognizer;
+    };
+
+    SpeechRecognitionWrapper.prototype = OriginalSpeechRecognition.prototype;
+    SpeechRecognitionWrapper.prototype.constructor = SpeechRecognitionWrapper;
+
+    if (window.SpeechRecognition) {
+      window.SpeechRecognition = SpeechRecognitionWrapper;
+    }
+    if (window.webkitSpeechRecognition) {
+      window.webkitSpeechRecognition = SpeechRecognitionWrapper;
+    }
+  }
+
+  interceptSpeechRecognition();
+
+  window.addEventListener('message', function(event) {
+    if (event.data) {
+      if (event.data.type === 'resolveMediaPermission') {
+        const { promiseId, granted } = event.data;
+        if (pendingMediaResolvers[promiseId]) {
+          pendingMediaResolvers[promiseId](granted);
+        }
+      }
+    }
+  });
+
+})();</script><script ws-interception-config="{&quot;parentOrigin&quot;:&quot;https://gemini.google.com&quot;,&quot;proxiedDomains&quot;:[]}" data-bard-client-injected="true">(function(){'use strict';var u=typeof Object.defineProperties=="function"?Object.defineProperty:function(b,d,e){if(b==Array.prototype||b==Object.prototype)return b;b[d]=e.value;return b};function v(b){b=["object"==typeof globalThis&&globalThis,b,"object"==typeof window&&window,"object"==typeof self&&self,"object"==typeof global&&global];for(var d=0;d<b.length;++d){var e=b[d];if(e&&e.Math==Math)return e}throw Error("Cannot find global object");}var w=v(this);
+function y(b,d){if(d)a:{var e=w;b=b.split(".");for(var h=0;h<b.length-1;h++){var k=b[h];if(!(k in e))break a;e=e[k]}b=b[b.length-1];h=e[b];d=d(h);d!=h&&d!=null&&u(e,b,{configurable:!0,writable:!0,value:d})}}function z(b){function d(h){return b.next(h)}function e(h){return b.throw(h)}return new Promise(function(h,k){function m(n){n.done?h(n.value):Promise.resolve(n.value).then(d,e).then(m,k)}m(b.next())})}y("globalThis",function(b){return b||w});/*
+
+ Copyright The Closure Library Authors.
+ SPDX-License-Identifier: Apache-2.0
+*/
+function A(b,d){function e(){}e.prototype=d.prototype;b.i=d.prototype;b.prototype=new e;b.prototype.constructor=b;b.h=function(h,k,m){for(var n=Array(arguments.length-2),p=2;p<arguments.length;p++)n[p-2]=arguments[p];return d.prototype[k].apply(h,n)}};function B(b,d,e="*"){function h(a){if(typeof a==="string")return F.encode(a).buffer;if(a instanceof ArrayBuffer)return a.slice(0);if(ArrayBuffer.isView(a))return a.buffer.slice(a.byteOffset,a.byteOffset+a.byteLength);throw Error("Invalid data type");}function k(a){a=h(a);var f={type:"send",data:new Uint8Array(a)},g;(g=r)==null||g.postMessage(f,[a])}function m(){if(!r)throw Error("Data port not captured yet.");r.onmessage=a=>{if(a.data.type==="message"){a=new MessageEvent("message",{data:G.decode(a.data.data)});
+let f;(f=c.onmessage)==null||f.call(c,a);c.dispatchEvent(a)}}}function n(){if(!t)throw Error("Control port not captured yet.");t.onmessage=a=>{switch(a.data.type){case "open":l=1;var f=new Event("open"),g;(g=c.onopen)==null||g.call(c,f);c.dispatchEvent(f);q.forEach(H=>{k(H)});q=[];break;case "close":g=a.data;l=3;g=new CloseEvent("close",{code:g.code,reason:g.reason,wasClean:g.wasClean});(f=c.onclose)==null||f.call(c,g);c.dispatchEvent(g);break;case "error":l=3;f=new Event("error");let x;(x=c.onerror)==
+null||x.call(c,f);c.dispatchEvent(f)}}}function p(a){return z(function*(){var f=new MessageChannel;t=f.port1;var g=new MessageChannel;r=g.port1;n();m();window.parent.postMessage({type:"websocket_open",portOrdering:["control","data"],url:b,protocols:a||[],connectionId:I},e,[f.port2,g.port2])}())}var c=Reflect.construct(EventTarget,[],new.target);c.CONNECTING=0;c.OPEN=1;c.CLOSING=2;c.CLOSED=3;c.url=b;c.binaryType="arraybuffer";c.protocol="";c.extensions="";var l=0,t=null,r=null,q=[],F=new TextEncoder,
+G=new TextDecoder;c.onopen=null;c.onmessage=null;c.onclose=null;c.onerror=null;Object.defineProperty(c,"readyState",{get:()=>l,enumerable:!0,configurable:!0});Object.defineProperty(c,"bufferedAmount",{get:()=>{var a=0;q.forEach(f=>{a+=typeof f==="string"?f.length:f.byteLength});return a},enumerable:!0,configurable:!0});var I=function(){var a;return((a=globalThis.crypto)==null?0:a.randomUUID)?globalThis.crypto.randomUUID():"xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,f=>{var g=Math.random()*
+16|0;return(f==="x"?g:g&3|8).toString(16)})}();c.send=a=>{if(l===1)a instanceof Blob?a.arrayBuffer().then(f=>{k(f)}):k(a);else if(l===0)if(typeof a==="string")q.push(a);else if(a instanceof ArrayBuffer||ArrayBuffer.isView(a))q.push(h(a));else throw Error("Sending Blob is not supported before the connection is open.");else console.debug("WebSocket send called in CLOSING or CLOSED state; ignored.")};c.close=(a=1E3,f="")=>{if(l!==2&&l!==3){l=2;a={type:"close",code:a,reason:f,wasClean:a===1E3};var g;
+(g=t)==null||g.postMessage(a)}};Promise.resolve().then(()=>p(d));return c}A(B,EventTarget);var C=document.currentScript,D=C==null?void 0:C.getAttribute("ws-interception-config");if(!D)throw Error("WebSocket Interceptor: Missing ws-interception-config attribute in the script tag.");var E=JSON.parse(D);if(!E.parentOrigin||typeof E.parentOrigin!=="string")throw Error("WebSocket Interceptor: Invalid parentOrigin in ws-interception-config");
+(function(b){var d=Object.getOwnPropertyDescriptor(window,"WebSocket");if(!d||d.writable||d.configurable)d=Object.assign(function(e,h){try{let k=(new URL(e)).hostname;if(b.proxiedDomains.some(m=>k===m||k.endsWith(`.${m}`)))return new B(e,h,b.parentOrigin)}catch(k){throw window.parent.postMessage({type:"websocket_blocked",url:e,reason:"blocked_invalid_url"},b.parentOrigin),new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");}window.parent.postMessage({type:"websocket_blocked",
+url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");},{CONNECTING:0,OPEN:1,CLOSING:2,CLOSED:3}),Object.defineProperty(window,"WebSocket",{value:d,writable:!1,configurable:!1})})({proxiedDomains:E.proxiedDomains||[],parentOrigin:E.parentOrigin});}).call(this);
+</script><script data-bard-client-injected="true">((function(modelInformation) {
+  const originalFetch = window.fetch;
+  // TODO: b/421908508 - Move these out of the script and match all generative AI model calls.
+  let googleLlmBaseApiUrls = [
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':streamGenerateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predict',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predictLongRunning',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageEditModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageTransformModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predict',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predictLongRunning',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.ttsModelName + ':generateContent',
+  ];
+  modelInformation.deprecatedTextModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+    );
+  });
+  modelInformation.deprecatedImageModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predict',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predictLongRunning',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+  modelInformation.deprecatedGenerateImageModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+  modelInformation.deprecatedImageTransformModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+
+  const pendingFetchResolvers = {};
+  let nextPromiseId = 0;
+
+  function handleStringInput(input, optionsArgument) {
+    const actualUrl = input;
+    const fetchCallArgs = [actualUrl, optionsArgument];
+    const effectiveOptions = optionsArgument || {};
+    const bodyForApiKeyCheck = effectiveOptions.body;
+    const bodyForPostMessage = effectiveOptions.body;
+    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
+  }
+
+  function handleRequestInput(input, optionsArgument) {
+    const actualUrl = input.url;
+    const fetchCallArgs = [input, optionsArgument];
+    const effectiveOptions = { method: input.method, headers: new Headers(input.headers) };
+    let bodyForApiKeyCheck;
+    let bodyForPostMessage;
+
+    if (optionsArgument) {
+      if (optionsArgument.method) effectiveOptions.method = optionsArgument.method;
+      if (optionsArgument.headers) effectiveOptions.headers = new Headers(optionsArgument.headers);
+      if ('body' in optionsArgument) {
+        bodyForApiKeyCheck = optionsArgument.body;
+        bodyForPostMessage = optionsArgument.body;
+      } else {
+        bodyForApiKeyCheck = undefined;
+        bodyForPostMessage = input.body;
+      }
+    } else {
+      bodyForApiKeyCheck = undefined;
+      bodyForPostMessage = input.body;
+    }
+    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
+  }
+
+  window.fetch = function(input, optionsArgument) {
+    let actualUrl;
+    let fetchCallArgs;
+    let effectiveOptions = {};
+    let bodyForApiKeyCheck;
+    let bodyForPostMessage;
+
+    if (typeof input === 'string') {
+      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleStringInput(input, optionsArgument));
+    } else if (input instanceof Request) {
+      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleRequestInput(input, optionsArgument));
+    } else {
+      return originalFetch.apply(window, [input, optionsArgument]);
+    }
+
+    effectiveOptions.method = effectiveOptions.method || 'GET';
+    if (!effectiveOptions.headers) {
+      effectiveOptions.headers = new Headers();
+    }
+
+
+    if (typeof actualUrl === 'string' && googleLlmBaseApiUrls.some((url) => actualUrl.startsWith(url))) {
+      let apiKeyIsNull = true;
+
+      const regex = new RegExp("models/([^:]+)");
+      const modelNameMatch = actualUrl.match(regex);
+      const modelName = modelNameMatch ? modelNameMatch[1] : 'unspecified';
+
+
+      try {
+        const urlObject = new URL(actualUrl);  // Use URL object for robust parsing
+        const apiKeyParam = urlObject.searchParams.get('key');
+        if (apiKeyParam) {
+          apiKeyIsNull = false;
+        }
+      } catch (e) {
+        // Continue checks even if URL parsing fails
+      }
+
+      if (apiKeyIsNull && effectiveOptions.headers) {
+        const h = new Headers(effectiveOptions.headers);
+        const apiKeyHeaderValue = h.get('X-API-Key') || h.get('x-api-key');
+        if (apiKeyHeaderValue) {
+          apiKeyIsNull = false;
+          return originalFetch.apply(window, fetchCallArgs);
+        }
+      }
+
+      if (apiKeyIsNull && effectiveOptions.method && ['POST', 'PUT', 'PATCH'].includes(effectiveOptions.method.toUpperCase()) && typeof bodyForApiKeyCheck === 'string') {
+        try {
+          const bodyData = JSON.parse(bodyForApiKeyCheck);
+          if (bodyData && bodyData.apiKey) {
+            apiKeyIsNull = false;
+            return originalFetch.apply(window, fetchCallArgs);
+          }
+        } catch (e) {
+          // Ignore JSON parsing errors
+        }
+      }
+
+      if(apiKeyIsNull) {
+        const promiseId = nextPromiseId++;
+        const promise = new Promise((resolve) => {
+          pendingFetchResolvers[promiseId] = (resolvedResponse) => {
+            delete pendingFetchResolvers[promiseId];
+            resolve(resolvedResponse);
+          };
+        });
+
+        let serializedBodyForPostMessage;
+        if (typeof bodyForPostMessage === 'string' || bodyForPostMessage == null) {
+            serializedBodyForPostMessage = bodyForPostMessage;
+        } else if (bodyForPostMessage instanceof ReadableStream) {
+            serializedBodyForPostMessage = null;
+        } else {
+            try {
+                serializedBodyForPostMessage = JSON.stringify(bodyForPostMessage);
+            } catch (e) {
+                serializedBodyForPostMessage = null;
+            }
+        }
+
+        const messageOptions = {
+            method: effectiveOptions.method,
+            headers: Object.fromEntries(new Headers(effectiveOptions.headers).entries()),
+            body: serializedBodyForPostMessage
+        };
+
+        window.parent.postMessage({
+          type: 'requestFetch',
+          url: actualUrl,
+          modelName: modelName,
+          options: messageOptions,
+          promiseId: promiseId,
+        }, '*');
+
+        return promise;
+      }
+      return originalFetch.apply(window, fetchCallArgs);
+    }
+    return originalFetch.apply(window, fetchCallArgs);
+  };
+
+  window.addEventListener('message', function(event) {
+    if (event.data && event.data.type === 'resolveFetch') {
+      const { promiseId, response } = event.data;
+      if (pendingFetchResolvers[promiseId]) {
+        try {
+          const reconstructedResponse = new Response(response.body, {
+            status: response.status,
+            statusText: response.statusText,
+            headers: new Headers(response.headers),
+          });
+          pendingFetchResolvers[promiseId](reconstructedResponse);
+        } catch (error) {
+          pendingFetchResolvers[promiseId](new Response(null, { status: 500, statusText: "Interceptor Response Reconstruction Error" }));
+        }
+      }
+    }
+  });
+
+}))({"textModelName":"gemini-3.5-flash-lite","imageModelName":"imagen-4.0-generate-001","imageEditModelName":"gemini-3.1-flash-image","imageTransformModelName":"gemini-3-pro-image","videoModelName":"veo-2.0-generate-001","ttsModelName":"gemini-2.5-flash-preview-tts","deprecatedTextModelNames":["gemini-2.0-flash","gemini-2.5-flash","gemini-2.5-flash-preview-04-17","gemini-2.5-flash-preview-05-20","gemini-2.5-flash-preview-09-2025","gemini-3-flash-preview","gemini-3.8-flash"],"deprecatedImageModelNames":["imagen-3.0-generate-001","imagen-3.0-generate-002"],"deprecatedGenerateImageModelNames":["gemini-2.5-flash-image-preview","gemini-2.5-flash-image","gemini-3.1-flash-image-preview"],"deprecatedImageTransformModelNames":["gemini-3-pro-image-preview-11-2025"]})</script><script data-bard-client-injected="true">(function() {
+  const OVERLAY_SELECTOR =
+    'dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="combobox"]';
+
+  function isVisibleOverlay(element) {
+    if (element.closest('[hidden], [aria-hidden="true"], [inert]')) {
+      return false;
+    }
+    if (window.getComputedStyle(element).visibility === 'hidden') {
+      return false;
+    }
+    for (let cur = element; cur; cur = cur.parentElement) {
+      if (window.getComputedStyle(cur).display === 'none') {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function hasOpenOverlay() {
+    const candidates = document.querySelectorAll(OVERLAY_SELECTOR);
+    for (let i = 0; i < candidates.length; i++) {
+      if (isVisibleOverlay(candidates[i])) {
+        return true;
+      }
+    }
+    try {
+      if (document.querySelector('[popover]:popover-open')) {
+        return true;
+      }
+    } catch (e) {
+      // Ignore engines that do not support :popover-open.
+    }
+    return false;
+  }
+
+  function isNonEmptySearchInput(target) {
+    return (
+      Boolean(target) &&
+      target.tagName === 'INPUT' &&
+      typeof target.type === 'string' &&
+      target.type.toLowerCase() === 'search' &&
+      typeof target.value === 'string' &&
+      target.value.length > 0
+    );
+  }
+
+  function shouldIgnoreEscape(event) {
+    return (
+      event.key !== 'Escape' ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.isComposing ||
+      event.repeat ||
+      event.keyCode === 229 ||
+      isNonEmptySearchInput(event.target)
+    );
+  }
+
+  let shouldIgnoreCaptureState = false;
+
+  window.addEventListener(
+    'keydown',
+    function(event) {
+      if (event.key === 'Escape') {
+        shouldIgnoreCaptureState =
+          hasOpenOverlay() || isNonEmptySearchInput(event.target);
+      }
+    },
+    {capture: true},
+  );
+
+  window.addEventListener('keydown', function(event) {
+    if (
+      shouldIgnoreEscape(event) ||
+      event.defaultPrevented ||
+      shouldIgnoreCaptureState
+    ) {
+      return;
+    }
+    const wasBlockedOnCapture = shouldIgnoreCaptureState;
+    queueMicrotask(function() {
+      if (event.defaultPrevented || wasBlockedOnCapture) {
+        return;
+      }
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({'type': 'escapeKey'}, '*');
+      }
+    });
+  });
+})();</script><script data-bard-client-injected="true">(function() {
+  function normalizeSlug(str) {
+    try {
+      return str
+        .trim()
+        .toLowerCase()
+        .replace(/[^p{L}p{N}s_-]/gu, '')
+        .replace(/s+/g, '-');
+    } catch (e) {
+      return str
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9s_-]/g, '')
+        .replace(/s+/g, '-');
+    }
+  }
+
+  function findTargetElement(hash) {
+    if (!hash || hash === '#') {
+      return null;
+    }
+    const rawId = hash.startsWith('#') ? hash.slice(1) : hash;
+    let decodedId = rawId;
+    try {
+      decodedId = decodeURIComponent(rawId);
+    } catch (e) {
+      // Ignore URI malformed errors.
+    }
+
+    // 1. Direct ID match (raw and decoded).
+    let target = document.getElementById(rawId) || document.getElementById(decodedId);
+    if (target) {
+      return target;
+    }
+
+    // 2. Name attribute match (<a name="...">).
+    try {
+      if (typeof CSS !== 'undefined' && CSS.escape) {
+        target =
+          document.querySelector('[name="' + CSS.escape(rawId) + '"]') ||
+          document.querySelector('[name="' + CSS.escape(decodedId) + '"]');
+      } else {
+        const namedElements = document.getElementsByName(rawId);
+        if (namedElements && namedElements.length > 0) {
+          return namedElements[0];
+        }
+      }
+    } catch (e) {
+      // Ignore querySelector syntax errors.
+    }
+    if (target) {
+      return target;
+    }
+
+    // 3. Match heading text by slug (for Markdown TOCs where headings lack explicit IDs).
+    const targetSlug = normalizeSlug(decodedId);
+    if (targetSlug) {
+      for (const heading of document.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
+        if (normalizeSlug(heading.textContent || '') === targetSlug) {
+          return heading;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  document.addEventListener('click', function(event) {
+    const target = event.target;
+    const anchor = target && typeof target.closest === 'function' ? target.closest('a') : null;
+    if (!anchor) {
+      return;
+    }
+
+    const href = anchor.getAttribute('href');
+    if (
+      !href ||
+      href.trim().toLowerCase().startsWith('javascript:') ||
+      anchor.hasAttribute('download')
+    ) {
+      return;
+    }
+
+    // Check if the link is an in-page hash / anchor link.
+    if (href.startsWith('#')) {
+      event.preventDefault();
+      const targetElement = findTargetElement(href);
+      if (targetElement) {
+        targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
+      }
+      return;
+    }
+
+    // Check if the URL has the same origin/pathname but with a hash.
+    try {
+      const url = new URL(anchor.href, window.location.href);
+      if (
+        url.hash &&
+        url.origin === window.location.origin &&
+        url.pathname === window.location.pathname
+      ) {
+        event.preventDefault();
+        const targetElement = findTargetElement(url.hash);
+        if (targetElement) {
+          targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
+        }
+        return;
+      }
+    } catch (e) {
+      // Fall through if URL parsing fails.
+    }
+
+    // For all external or full navigation links, prevent iframe-level navigation
+    // (which breaks in AGSA WebView or sandboxed iframes) and ensure they open
+    // safely in a new tab/window.
+    if (anchor.target !== '_blank') {
+      event.preventDefault();
+      window.open(anchor.href, '_blank', 'noopener,noreferrer');
+    }
+  }, {capture: true});
+})();</script><script data-bard-client-injected="true">(function(){'use strict';function a(){window.parent.postMessage({type:"interaction"},"*")}window.addEventListener("click",a,{capture:!0,passive:!0});window.addEventListener("touchstart",a,{capture:!0,passive:!0});window.addEventListener("keydown",a,{capture:!0,passive:!0});}).call(this);
+</script><script data-bard-client-injected="true">(function() {
+  const originalConsoleLog = console.log;
+  const originalConsoleError = console.error;
+
+    /**
+   * Normalizes an error event or a promise rejection reason into a structured error object.
+   * @param {*} errorEventOrReason The error object or reason.
+   * @return {object} Structured error data { message, name, stack }.
+   */
+  function getErrorObject(errorEventOrReason) {
+    if (errorEventOrReason instanceof Error) {
+      return {
+        message: errorEventOrReason.message,
+        name: errorEventOrReason.name,
+        stack: errorEventOrReason.stack,
+      };
+    }
+    // Fallback for non-Error objects.
+    try {
+      return {
+        message: JSON.stringify(errorEventOrReason),
+        name: 'UnknownErrorType',
+        stack: null,
+      };
+    } catch (e) {
+      return {
+        message: String(errorEventOrReason),
+        name: 'UnknownErrorTypeNonStringifiable',
+        stack: null,
+      };
+    }
+  }
+
+  /**
+   * Converts an array of arguments (from log/error) into a single string.
+   * Handles Error objects specially to include their message and stack.
+   * @param {Array<*>} args - Arguments passed to console methods.
+   * @return {string} A string representation of the arguments.
+   */
+  function stringifyArgs(args) {
+    return args
+      .map((arg) => {
+        if (arg instanceof Error) {
+          const {message, stack} = arg;
+          return `Error: ${message}${stack ? ('\nStack: ' + stack) : ''}`;
+        }
+        if (typeof arg === 'object' && arg !== null) {
+          try {
+            return JSON.stringify(arg);
+          } catch (error) {
+            return '[Circular Object]';
+          }
+        } else {
+          return String(arg);
+        }
+      })
+      .join(' ');
+  }
+
+  console.log = function(...args) {
+    const logString = stringifyArgs(args);
+    window.parent.postMessage({ type: 'log', message: logString }, '*');
+    originalConsoleLog.apply(console, args);
+  };
+
+  console.error = function(...args) {
+    let errorData;
+    if (args.length > 0 && args[0] instanceof Error) {
+      const err = args[0];
+      // If the first arg is an Error, capture its details.
+      errorData = {
+        type: 'error',
+        source: 'CONSOLE_ERROR',
+        ...getErrorObject(err),
+        rawArgsString: stringifyArgs(args.slice(1)),
+        timestamp: new Date().toISOString(),
+      };
+    } else {
+      // If not an Error object, treat all args as a general error message.
+      errorData = {
+        type: 'error',
+        source: 'CONSOLE_ERROR',
+        message: stringifyArgs(args),
+        name: 'ConsoleLoggedError',
+        stack: null,
+        timestamp: new Date().toISOString(),
+      };
+    }
+    window.parent.postMessage(errorData, '*');
+    originalConsoleError.apply(console, args);
+  };
+
+  // Listen for global unhandled synchronous errors.
+  window.addEventListener('error', function(event) {
+    const errorDetails = event.error ? getErrorObject(event.error) : {
+      message: event.message,
+      name: 'GlobalError',
+      stack: null,
+      filename: event.filename,
+      lineno: event.lineno,
+      colno: event.colno,
+    };
+
+    window.parent.postMessage({
+      type: 'error',
+      source: 'global',
+      ...errorDetails,
+      message: errorDetails.message || event.message,
+      timestamp: new Date().toISOString(),
+    }, '*');
+  });
+
+  // Listen for unhandled promise rejections (asynchronous errors).
+  window.addEventListener('unhandledrejection', function(event) {
+    const errorDetails = getErrorObject(event.reason);
+
+    window.parent.postMessage({
+      type: 'error',
+      source: 'unhandledrejection',
+      ...errorDetails,
+      message: errorDetails.message || 'Unhandled Promise Rejection',
+      timestamp: new Date().toISOString(),
+    }, '*');
+  });
+
+})();</script>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <title>عقل وتركيز | ألعاب الذكاء وتنشيط الذاكرة</title>
+    <!-- تحميل خط تجوال العربي مع خطوط نظام بديلة للعمل بدون إنترنت -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
+    <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800;900&amp;display=swap" rel="stylesheet">
+    <!-- مكتبة Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Tajawal', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'sans-serif'],
+                    },
+                    colors: {
+                        darkBg: '#0b0f19',
+                        cardBg: '#131b2e',
+                        cardHover: '#1a253f',
+                        accentPrimary: '#6366f1',
+                        accentSecondary: '#10b981',
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        /* تحسينات اللمس والتجاوب الشامل للجوال واللابتوب */
+        * {
+            touch-action: manipulation;
+            -webkit-tap-highlight-color: transparent;
+            box-sizing: border-box;
+        }
+
+        html, body {
+            background-color: #0b0f19;
+            background-image: 
+                radial-gradient(at 0% 0%, rgba(99, 102, 241, 0.15) 0px, transparent 50%),
+                radial-gradient(at 100% 100%, rgba(16, 185, 129, 0.1) 0px, transparent 50%);
+            color: #f8fafc;
+            user-select: none;
+            -webkit-user-select: none;
+            overscroll-behavior-y: contain;
+        }
+
+        /* أحجام شبكات مرنة تتكيف مع عرض وطول الشاشة */
+        .responsive-board {
+            width: min(84vw, 44vh, 380px);
+            height: min(84vw, 44vh, 380px);
+        }
+
+        /* تأثير الوميض لمربعات الذاكرة */
+        .memory-tile {
+            transition: transform 0.12s cubic-bezier(0.4, 0, 0.2, 1), background 0.15s ease, box-shadow 0.15s ease;
+            box-shadow: inset 0 2px 4px rgba(255, 255, 255, 0.05), 0 4px 6px rgba(0, 0, 0, 0.3);
+        }
+        .memory-tile:active:not(:disabled) {
+            transform: scale(0.92);
+        }
+        .memory-tile.lit {
+            background: linear-gradient(135deg, #38bdf8, #818cf8) !important;
+            box-shadow: 0 0 25px rgba(56, 189, 248, 0.85), inset 0 0 15px rgba(255, 255, 255, 0.85);
+            transform: scale(1.03);
+            border-color: #bae6fd;
+        }
+        .memory-tile.success-flash {
+            background: linear-gradient(135deg, #10b981, #34d399) !important;
+            box-shadow: 0 0 20px rgba(16, 185, 129, 0.7);
+        }
+        .memory-tile.error-flash {
+            background: linear-gradient(135deg, #ef4444, #f87171) !important;
+            box-shadow: 0 0 20px rgba(239, 68, 68, 0.7);
+        }
+
+        /* حركة الاهتزاز عند الخطأ */
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            20%, 60% { transform: translateX(-8px); }
+            40%, 80% { transform: translateX(8px); }
+        }
+        .animate-shake {
+            animation: shake 0.35s ease-in-out;
+        }
+
+        /* حركة النبض عند النجاح */
+        @keyframes pop {
+            0% { transform: scale(1); }
+            50% { transform: scale(1.06); }
+            100% { transform: scale(1); }
+        }
+        .animate-pop {
+            animation: pop 0.25s ease-out;
+        }
+
+        /* شريط التمرير المخصص */
+        ::-webkit-scrollbar {
+            width: 5px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #0b0f19;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #1e293b;
+            border-radius: 10px;
+        }
+    </style>
+<style>*, ::before, ::after{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }::backdrop{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }/* ! tailwindcss v3.4.17 | MIT License | https://tailwindcss.com */*,::after,::before{box-sizing:border-box;border-width:0;border-style:solid;border-color:#e5e7eb}::after,::before{--tw-content:''}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;tab-size:4;font-family:Tajawal, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,pre,samp{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;font-feature-settings:normal;font-variation-settings:normal;font-size:1em}small{font-size:80%}sub,sup{font-size:75%;line-height:0;position:relative;vertical-align:baseline}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:transparent;background-image:none}:-moz-focusring{outline:auto}:-moz-ui-invalid{box-shadow:none}progress{vertical-align:baseline}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[type=search]{-webkit-appearance:textfield;outline-offset:-2px}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-file-upload-button{-webkit-appearance:button;font:inherit}summary{display:list-item}blockquote,dd,dl,figure,h1,h2,h3,h4,h5,h6,hr,p,pre{margin:0}fieldset{margin:0;padding:0}legend{padding:0}menu,ol,ul{list-style:none;margin:0;padding:0}dialog{padding:0}textarea{resize:vertical}input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}[role=button],button{cursor:pointer}:disabled{cursor:default}audio,canvas,embed,iframe,img,object,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}.fixed{position:fixed}.relative{position:relative}.sticky{position:sticky}.inset-0{inset:0px}.top-0{top:0px}.z-30{z-index:30}.z-50{z-index:50}.mx-auto{margin-left:auto;margin-right:auto}.mb-1{margin-bottom:0.25rem}.mb-1\.5{margin-bottom:0.375rem}.mb-3{margin-bottom:0.75rem}.mb-4{margin-bottom:1rem}.mb-5{margin-bottom:1.25rem}.mb-6{margin-bottom:1.5rem}.mt-0\.5{margin-top:0.125rem}.mt-1{margin-top:0.25rem}.mt-4{margin-top:1rem}.flex{display:flex}.grid{display:grid}.hidden{display:none}.h-16{height:4rem}.h-2\.5{height:0.625rem}.h-4{height:1rem}.h-5{height:1.25rem}.h-9{height:2.25rem}.h-full{height:100%}.max-h-\[650px\]{max-height:650px}.min-h-\[100dvh\]{min-height:100dvh}.w-16{width:4rem}.w-4{width:1rem}.w-5{width:1.25rem}.w-9{width:2.25rem}.w-full{width:100%}.w-px{width:1px}.max-w-4xl{max-width:56rem}.max-w-5xl{max-width:64rem}.max-w-\[380px\]{max-width:380px}.max-w-md{max-width:28rem}.max-w-sm{max-width:24rem}.shrink-0{flex-shrink:0}.flex-grow{flex-grow:1}.scale-100{--tw-scale-x:1;--tw-scale-y:1;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.transform{transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.cursor-pointer{cursor:pointer}.grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.grid-cols-3{grid-template-columns:repeat(3, minmax(0, 1fr))}.grid-cols-4{grid-template-columns:repeat(4, minmax(0, 1fr))}.flex-col{flex-direction:column}.items-start{align-items:flex-start}.items-center{align-items:center}.justify-center{justify-content:center}.justify-between{justify-content:space-between}.justify-around{justify-content:space-around}.gap-1{gap:0.25rem}.gap-1\.5{gap:0.375rem}.gap-2{gap:0.5rem}.gap-2\.5{gap:0.625rem}.gap-3{gap:0.75rem}.gap-4{gap:1rem}.space-y-2\.5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.625rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.625rem * var(--tw-space-y-reverse))}.overflow-hidden{overflow:hidden}.overflow-x-hidden{overflow-x:hidden}.rounded-2xl{border-radius:1rem}.rounded-3xl{border-radius:1.5rem}.rounded-full{border-radius:9999px}.rounded-lg{border-radius:0.5rem}.rounded-xl{border-radius:0.75rem}.border{border-width:1px}.border-2{border-width:2px}.border-b{border-bottom-width:1px}.border-cyan-500\/30{border-color:rgb(6 182 212 / 0.3)}.border-emerald-500\/30{border-color:rgb(16 185 129 / 0.3)}.border-slate-600{--tw-border-opacity:1;border-color:rgb(71 85 105 / var(--tw-border-opacity, 1))}.border-slate-700{--tw-border-opacity:1;border-color:rgb(51 65 85 / var(--tw-border-opacity, 1))}.border-slate-700\/50{border-color:rgb(51 65 85 / 0.5)}.border-slate-700\/70{border-color:rgb(51 65 85 / 0.7)}.border-slate-800{--tw-border-opacity:1;border-color:rgb(30 41 59 / var(--tw-border-opacity, 1))}.border-slate-800\/70{border-color:rgb(30 41 59 / 0.7)}.border-slate-800\/80{border-color:rgb(30 41 59 / 0.8)}.border-slate-800\/90{border-color:rgb(30 41 59 / 0.9)}.border-slate-700\/80{border-color:rgb(51 65 85 / 0.8)}.bg-black\/75{background-color:rgb(0 0 0 / 0.75)}.bg-cardBg{--tw-bg-opacity:1;background-color:rgb(19 27 46 / var(--tw-bg-opacity, 1))}.bg-cyan-950\/60{background-color:rgb(8 51 68 / 0.6)}.bg-emerald-950\/60{background-color:rgb(2 44 34 / 0.6)}.bg-indigo-500\/20{background-color:rgb(99 102 241 / 0.2)}.bg-indigo-600{--tw-bg-opacity:1;background-color:rgb(79 70 229 / var(--tw-bg-opacity, 1))}.bg-slate-800{--tw-bg-opacity:1;background-color:rgb(30 41 59 / var(--tw-bg-opacity, 1))}.bg-slate-800\/70{background-color:rgb(30 41 59 / 0.7)}.bg-slate-800\/90{background-color:rgb(30 41 59 / 0.9)}.bg-slate-900\/50{background-color:rgb(15 23 42 / 0.5)}.bg-slate-900\/75{background-color:rgb(15 23 42 / 0.75)}.bg-slate-900\/80{background-color:rgb(15 23 42 / 0.8)}.bg-slate-900\/90{background-color:rgb(15 23 42 / 0.9)}.bg-gradient-to-l{background-image:linear-gradient(to left, var(--tw-gradient-stops))}.bg-gradient-to-r{background-image:linear-gradient(to right, var(--tw-gradient-stops))}.bg-gradient-to-tr{background-image:linear-gradient(to top right, var(--tw-gradient-stops))}.from-emerald-400{--tw-gradient-from:#34d399 var(--tw-gradient-from-position);--tw-gradient-to:rgb(52 211 153 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.from-emerald-600{--tw-gradient-from:#059669 var(--tw-gradient-from-position);--tw-gradient-to:rgb(5 150 105 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.from-indigo-600{--tw-gradient-from:#4f46e5 var(--tw-gradient-from-position);--tw-gradient-to:rgb(79 70 229 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.from-white{--tw-gradient-from:#fff var(--tw-gradient-from-position);--tw-gradient-to:rgb(255 255 255 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.via-blue-600{--tw-gradient-to:rgb(37 99 235 / 0)  var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), #2563eb var(--tw-gradient-via-position), var(--tw-gradient-to)}.to-blue-600{--tw-gradient-to:#2563eb var(--tw-gradient-to-position)}.to-cyan-500{--tw-gradient-to:#06b6d4 var(--tw-gradient-to-position)}.to-cyan-600{--tw-gradient-to:#0891b2 var(--tw-gradient-to-position)}.to-slate-300{--tw-gradient-to:#cbd5e1 var(--tw-gradient-to-position)}.to-teal-600{--tw-gradient-to:#0d9488 var(--tw-gradient-to-position)}.bg-clip-text{-webkit-background-clip:text;background-clip:text}.p-1{padding:0.25rem}.p-1\.5{padding:0.375rem}.p-2{padding:0.5rem}.p-2\.5{padding:0.625rem}.p-3{padding:0.75rem}.p-4{padding:1rem}.p-6{padding:1.5rem}.px-1\.5{padding-left:0.375rem;padding-right:0.375rem}.px-2{padding-left:0.5rem;padding-right:0.5rem}.px-3{padding-left:0.75rem;padding-right:0.75rem}.px-4{padding-left:1rem;padding-right:1rem}.px-8{padding-left:2rem;padding-right:2rem}.py-0\.5{padding-top:0.125rem;padding-bottom:0.125rem}.py-1{padding-top:0.25rem;padding-bottom:0.25rem}.py-2{padding-top:0.5rem;padding-bottom:0.5rem}.py-2\.5{padding-top:0.625rem;padding-bottom:0.625rem}.py-3{padding-top:0.75rem;padding-bottom:0.75rem}.py-3\.5{padding-top:0.875rem;padding-bottom:0.875rem}.py-6{padding-top:1.5rem;padding-bottom:1.5rem}.text-center{text-align:center}.text-right{text-align:right}.text-2xl{font-size:1.5rem;line-height:2rem}.text-4xl{font-size:2.25rem;line-height:2.5rem}.text-\[11px\]{font-size:11px}.text-base{font-size:1rem;line-height:1.5rem}.text-lg{font-size:1.125rem;line-height:1.75rem}.text-sm{font-size:0.875rem;line-height:1.25rem}.text-xl{font-size:1.25rem;line-height:1.75rem}.text-xs{font-size:0.75rem;line-height:1rem}.font-black{font-weight:900}.font-bold{font-weight:700}.font-extrabold{font-weight:800}.font-medium{font-weight:500}.leading-relaxed{line-height:1.625}.leading-tight{line-height:1.25}.tracking-wide{letter-spacing:0.025em}.text-amber-300{--tw-text-opacity:1;color:rgb(252 211 77 / var(--tw-text-opacity, 1))}.text-amber-400{--tw-text-opacity:1;color:rgb(251 191 36 / var(--tw-text-opacity, 1))}.text-cyan-400{--tw-text-opacity:1;color:rgb(34 211 238 / var(--tw-text-opacity, 1))}.text-emerald-400{--tw-text-opacity:1;color:rgb(52 211 153 / var(--tw-text-opacity, 1))}.text-indigo-400{--tw-text-opacity:1;color:rgb(129 140 248 / var(--tw-text-opacity, 1))}.text-slate-200{--tw-text-opacity:1;color:rgb(226 232 240 / var(--tw-text-opacity, 1))}.text-slate-300{--tw-text-opacity:1;color:rgb(203 213 225 / var(--tw-text-opacity, 1))}.text-slate-400{--tw-text-opacity:1;color:rgb(148 163 184 / var(--tw-text-opacity, 1))}.text-slate-500{--tw-text-opacity:1;color:rgb(100 116 139 / var(--tw-text-opacity, 1))}.text-transparent{color:transparent}.text-white{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.shadow{--tw-shadow:0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 1px 3px 0 var(--tw-shadow-color), 0 1px 2px -1px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-2xl{--tw-shadow:0 25px 50px -12px rgb(0 0 0 / 0.25);--tw-shadow-colored:0 25px 50px -12px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-inner{--tw-shadow:inset 0 2px 4px 0 rgb(0 0 0 / 0.05);--tw-shadow-colored:inset 0 2px 4px 0 var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-lg{--tw-shadow:0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 10px 15px -3px var(--tw-shadow-color), 0 4px 6px -4px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-md{--tw-shadow:0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 4px 6px -1px var(--tw-shadow-color), 0 2px 4px -2px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-indigo-500\/20{--tw-shadow-color:rgb(99 102 241 / 0.2);--tw-shadow:var(--tw-shadow-colored)}.shadow-indigo-600\/30{--tw-shadow-color:rgb(79 70 229 / 0.3);--tw-shadow:var(--tw-shadow-colored)}.backdrop-blur-md{--tw-backdrop-blur:blur(12px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}.backdrop-blur-sm{--tw-backdrop-blur:blur(4px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}.transition-all{transition-property:all;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition-transform{transition-property:transform;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.duration-100{transition-duration:100ms}.duration-150{transition-duration:150ms}.hover\:border-slate-500:hover{--tw-border-opacity:1;border-color:rgb(100 116 139 / var(--tw-border-opacity, 1))}.hover\:bg-slate-700:hover{--tw-bg-opacity:1;background-color:rgb(51 65 85 / var(--tw-bg-opacity, 1))}.hover\:bg-slate-800\/60:hover{background-color:rgb(30 41 59 / 0.6)}.hover\:from-emerald-500:hover{--tw-gradient-from:#10b981 var(--tw-gradient-from-position);--tw-gradient-to:rgb(16 185 129 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.hover\:from-indigo-500:hover{--tw-gradient-from:#6366f1 var(--tw-gradient-from-position);--tw-gradient-to:rgb(99 102 241 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.hover\:to-cyan-500:hover{--tw-gradient-to:#06b6d4 var(--tw-gradient-to-position)}.hover\:to-teal-500:hover{--tw-gradient-to:#14b8a6 var(--tw-gradient-to-position)}.hover\:text-white:hover{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.active\:scale-95:active{--tw-scale-x:.95;--tw-scale-y:.95;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.disabled\:cursor-default:disabled{cursor:default}@media (min-width: 640px){.sm\:h-10{height:2.5rem}.sm\:h-3{height:0.75rem}.sm\:h-5{height:1.25rem}.sm\:h-6{height:1.5rem}.sm\:w-10{width:2.5rem}.sm\:w-5{width:1.25rem}.sm\:w-6{width:1.5rem}.sm\:w-auto{width:auto}.sm\:flex-row{flex-direction:row}.sm\:gap-2{gap:0.5rem}.sm\:gap-2\.5{gap:0.625rem}.sm\:gap-3{gap:0.75rem}.sm\:gap-3\.5{gap:0.875rem}.sm\:gap-4{gap:1rem}.sm\:gap-5{gap:1.25rem}.sm\:rounded-2xl{border-radius:1rem}.sm\:p-2\.5{padding:0.625rem}.sm\:p-3\.5{padding:0.875rem}.sm\:p-4{padding:1rem}.sm\:p-6{padding:1.5rem}.sm\:px-2\.5{padding-left:0.625rem;padding-right:0.625rem}.sm\:px-4{padding-left:1rem;padding-right:1rem}.sm\:py-3\.5{padding-top:0.875rem;padding-bottom:0.875rem}.sm\:py-5{padding-top:1.25rem;padding-bottom:1.25rem}.sm\:py-9{padding-top:2.25rem;padding-bottom:2.25rem}.sm\:text-2xl{font-size:1.5rem;line-height:2rem}.sm\:text-base{font-size:1rem;line-height:1.5rem}.sm\:text-lg{font-size:1.125rem;line-height:1.75rem}.sm\:text-sm{font-size:0.875rem;line-height:1.25rem}.sm\:text-xl{font-size:1.25rem;line-height:1.75rem}.sm\:text-xs{font-size:0.75rem;line-height:1rem}}</style></head>
+<body class="min-h-[100dvh] flex flex-col justify-between overflow-x-hidden">
+
+    <!-- الشريط العلوي (Header) -->
+    <header class="w-full border-b border-slate-800/80 bg-slate-900/75 backdrop-blur-md sticky top-0 z-30">
+        <div class="max-w-5xl mx-auto px-3 sm:px-4 py-2.5 flex items-center justify-between gap-2">
+            <!-- الشعار والعنوان -->
+            <div class="flex items-center gap-2.5">
+                <div class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-tr from-indigo-600 to-cyan-500 flex items-center justify-center shadow-lg shadow-indigo-500/20 shrink-0">
+                    <svg class="w-5 h-5 sm:w-6 sm:h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"></path>
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="text-base sm:text-xl font-extrabold bg-gradient-to-l from-white to-slate-300 bg-clip-text text-transparent leading-tight">عقل وتركيز</h1>
+                    <p class="text-[11px] sm:text-xs text-slate-400 hidden xs:block">للجوال واللابتوب</p>
+                </div>
+            </div>
+
+            <!-- أدوات التحكم (الصعوبة، المشاركة، الصوت) -->
+            <div class="flex items-center gap-1.5 sm:gap-2.5">
+                <!-- اختيار مستوى الصعوبة -->
+                <div class="flex bg-slate-800/90 p-1 rounded-xl border border-slate-700/70">
+                    <button onclick="setDifficulty('easy')" id="diff-easy" class="diff-btn px-2 sm:px-2.5 py-1 text-xs sm:text-sm font-bold rounded-lg transition-all text-slate-300 hover:text-white">سهل</button>
+                    <button onclick="setDifficulty('medium')" id="diff-medium" class="diff-btn px-2 sm:px-2.5 py-1 text-xs sm:text-sm font-bold rounded-lg transition-all bg-indigo-600 text-white shadow">متوسط</button>
+                    <button onclick="setDifficulty('hard')" id="diff-hard" class="diff-btn px-2 sm:px-2.5 py-1 text-xs sm:text-sm font-bold rounded-lg transition-all text-slate-300 hover:text-white">صعب</button>
+                </div>
+
+                <!-- زر مشاركة اللعبة -->
+                <button onclick="openShareModal()" title="مشاركة اللعبة" class="p-2 sm:p-2.5 rounded-xl bg-slate-800/90 border border-slate-700/70 text-emerald-400 hover:bg-slate-700 active:scale-95 transition-all">
+                    <svg class="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z"></path>
+                    </svg>
+                </button>
+
+                <!-- زر كتم/تشغيل الصوت -->
+                <button id="sound-toggle" onclick="toggleSound()" title="تفعيل/كتم الصوت" class="p-2 sm:p-2.5 rounded-xl bg-slate-800/90 border border-slate-700/70 text-cyan-400 hover:bg-slate-700 active:scale-95 transition-all">
+                    <svg id="icon-sound-on" class="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z"></path>
+                    </svg>
+                    <svg id="icon-sound-off" class="w-4 h-4 sm:w-5 sm:h-5 hidden text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15zM17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2"></path>
+                    </svg>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- المحتوى الرئيسي -->
+    <main class="flex-grow max-w-4xl w-full mx-auto px-3 sm:px-4 py-3 sm:py-5 flex flex-col gap-3 sm:gap-5 justify-center">
+        
+        <!-- تبويبات اختيار التحدي -->
+        <nav class="grid grid-cols-3 gap-1.5 sm:gap-3 bg-slate-900/80 p-1.5 rounded-2xl border border-slate-800">
+            <button onclick="switchGame('memory')" id="tab-memory" class="game-tab flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 py-2 px-1.5 rounded-xl font-bold text-xs sm:text-base transition-all bg-gradient-to-r from-indigo-600 to-blue-600 text-white shadow-lg">
+                <span class="text-base sm:text-lg">🧩</span>
+                <span>تسلسل الذاكرة</span>
+            </button>
+            <button onclick="switchGame('stroop')" id="tab-stroop" class="game-tab flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 py-2 px-1.5 rounded-xl font-bold text-xs sm:text-base transition-all text-slate-400 hover:text-white hover:bg-slate-800/60">
+                <span class="text-base sm:text-lg">🎨</span>
+                <span>تحدي ستروب</span>
+            </button>
+            <button onclick="switchGame('schulte')" id="tab-schulte" class="game-tab flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 py-2 px-1.5 rounded-xl font-bold text-xs sm:text-base transition-all text-slate-400 hover:text-white hover:bg-slate-800/60">
+                <span class="text-base sm:text-lg">⚡</span>
+                <span>جدول شولت</span>
+            </button>
+        </nav>
+
+        <!-- لوحة الإحصائيات (النقاط، المؤقت، أفضل نتيجة) -->
+        <section class="grid grid-cols-3 gap-2 sm:gap-4">
+            <div class="bg-cardBg border border-slate-800/90 rounded-2xl p-2.5 sm:p-3.5 flex flex-col items-center justify-center shadow-md">
+                <span id="stat-1-label" class="text-[11px] sm:text-sm text-slate-400 font-medium">المستوى</span>
+                <span id="stat-1-val" class="text-lg sm:text-2xl font-black text-cyan-400 mt-0.5">1</span>
+            </div>
+            <div class="bg-cardBg border border-slate-800/90 rounded-2xl p-2.5 sm:p-3.5 flex flex-col items-center justify-center shadow-md">
+                <span id="stat-2-label" class="text-[11px] sm:text-sm text-slate-400 font-medium">النقاط</span>
+                <span id="stat-2-val" class="text-lg sm:text-2xl font-black text-emerald-400 mt-0.5">0</span>
+            </div>
+            <div class="bg-cardBg border border-slate-800/90 rounded-2xl p-2.5 sm:p-3.5 flex flex-col items-center justify-center shadow-md relative overflow-hidden">
+                <span id="stat-3-label" class="text-[11px] sm:text-sm text-slate-400 font-medium">أعلى نقاط</span>
+                <span id="stat-3-val" class="text-lg sm:text-2xl font-black text-amber-400 mt-0.5">0</span>
+            </div>
+        </section>
+
+        <!-- منطقة اللعب الرئيسية -->
+        <section id="game-container" class="bg-cardBg border border-slate-800 rounded-3xl p-4 sm:p-6 shadow-2xl flex flex-col items-center justify-between flex-grow max-h-[650px] relative transition-all">
+            
+            <!-- شريط التنبيهات والتغذية الراجعة داخل اللعبة -->
+            <div id="status-banner" class="w-full text-center py-2 px-3 rounded-xl border text-xs sm:text-base font-bold mb-3 transition-all bg-slate-800/70 border-slate-700/50 text-slate-200">اضغط على "ابدأ التحدي" لمشاهدة تسلسل المربعات!</div>
+
+            <!-- ================= 1. لعبة تسلسل الذاكرة البصرية ================= -->
+            <div id="view-memory" class="w-full flex-grow flex flex-col items-center justify-center">
+                <!-- شبكة المربعات المرنة -->
+                <div id="memory-grid" class="responsive-board grid grid-cols-3 gap-2.5 sm:gap-3.5" style="grid-template-columns: repeat(4, minmax(0px, 1fr));"><button type="button" class="memory-tile w-full h-full rounded-xl sm:rounded-2xl bg-slate-800/90 border border-slate-700/80 hover:border-slate-500 cursor-pointer disabled:cursor-default" data-index="0" disabled=""></button><button type="button" class="memory-tile w-full h-full rounded-xl sm:rounded-2xl bg-slate-800/90 border border-slate-700/80 hover:border-slate-500 cursor-pointer disabled:cursor-default" data-index="1" disabled=""></button><button type="button" class="memory-tile w-full h-full rounded-xl sm:rounded-2xl bg-slate-800/90 border border-slate-700/80 hover:border-slate-500 cursor-pointer disabled:cursor-default" data-index="2" disabled=""></button><button type="button" class="memory-tile w-full h-full rounded-xl sm:rounded-2xl bg-slate-800/90 border border-slate-700/80 hover:border-slate-500 cursor-pointer disabled:cursor-default" data-index="3" disabled=""></button><button type="button" class="memory-tile w-full h-full rounded-xl sm:rounded-2xl bg-slate-800/90 border border-slate-700/80 hover:border-slate-500 cursor-pointer disabled:cursor-default" data-index="4" disabled=""></button><button type="button" class="memory-tile w-full h-full rounded-xl sm:rounded-2xl bg-slate-800/90 border border-slate-700/80 hover:border-slate-500 cursor-pointer disabled:cursor-default" data-index="5" disabled=""></button><button type="button" class="memory-tile w-full h-full rounded-xl sm:rounded-2xl bg-slate-800/90 border border-slate-700/80 hover:border-slate-500 cursor-pointer disabled:cursor-default" data-index="6" disabled=""></button><button type="button" class="memory-tile w-full h-full rounded-xl sm:rounded-2xl bg-slate-800/90 border border-slate-700/80 hover:border-slate-500 cursor-pointer disabled:cursor-default" data-index="7" disabled=""></button><button type="button" class="memory-tile w-full h-full rounded-xl sm:rounded-2xl bg-slate-800/90 border border-slate-700/80 hover:border-slate-500 cursor-pointer disabled:cursor-default" data-index="8" disabled=""></button><button type="button" class="memory-tile w-full h-full rounded-xl sm:rounded-2xl bg-slate-800/90 border border-slate-700/80 hover:border-slate-500 cursor-pointer disabled:cursor-default" data-index="9" disabled=""></button><button type="button" class="memory-tile w-full h-full rounded-xl sm:rounded-2xl bg-slate-800/90 border border-slate-700/80 hover:border-slate-500 cursor-pointer disabled:cursor-default" data-index="10" disabled=""></button><button type="button" class="memory-tile w-full h-full rounded-xl sm:rounded-2xl bg-slate-800/90 border border-slate-700/80 hover:border-slate-500 cursor-pointer disabled:cursor-default" data-index="11" disabled=""></button><button type="button" class="memory-tile w-full h-full rounded-xl sm:rounded-2xl bg-slate-800/90 border border-slate-700/80 hover:border-slate-500 cursor-pointer disabled:cursor-default" data-index="12" disabled=""></button><button type="button" class="memory-tile w-full h-full rounded-xl sm:rounded-2xl bg-slate-800/90 border border-slate-700/80 hover:border-slate-500 cursor-pointer disabled:cursor-default" data-index="13" disabled=""></button><button type="button" class="memory-tile w-full h-full rounded-xl sm:rounded-2xl bg-slate-800/90 border border-slate-700/80 hover:border-slate-500 cursor-pointer disabled:cursor-default" data-index="14" disabled=""></button><button type="button" class="memory-tile w-full h-full rounded-xl sm:rounded-2xl bg-slate-800/90 border border-slate-700/80 hover:border-slate-500 cursor-pointer disabled:cursor-default" data-index="15" disabled=""></button></div>
+            </div>
+
+            <!-- ================= 2. تحدي ستروب للألوان والتركيز ================= -->
+            <div id="view-stroop" class="hidden w-full flex-grow flex flex-col items-center justify-between gap-4">
+                <!-- شريط الوقت المتبقي -->
+                <div class="w-full max-w-md bg-slate-800 h-2.5 sm:h-3 rounded-full overflow-hidden border border-slate-700">
+                    <div id="stroop-timer-bar" class="bg-gradient-to-l from-emerald-400 to-cyan-500 h-full w-full transition-all duration-100"></div>
+                </div>
+
+                <!-- بطاقة عرض الكلمة الملونة -->
+                <div id="stroop-card" class="w-full max-w-md py-6 sm:py-9 px-4 rounded-2xl bg-slate-900/90 border-2 border-slate-800 flex flex-col items-center justify-center shadow-inner">
+                    <span class="text-xs text-slate-400 mb-1.5">اختر لون الخط الفعلي للكلمة:</span>
+                    <div id="stroop-word" class="font-black tracking-wide transition-transform duration-150" style="font-size: clamp(2.5rem, 9vw, 3.75rem);">
+                        أزرق
+                    </div>
+                </div>
+
+                <!-- أزرار خيارات الألوان (شبكة 2x2 كبيرة ومريحة للإبهام ولوحة المفاتيح) -->
+                <div id="stroop-options" class="grid grid-cols-2 gap-2.5 sm:gap-3.5 w-full max-w-md">
+                    <!-- يتم توليد الأزرار برمجياً -->
+                </div>
+            </div>
+
+            <!-- ================= 3. تحدي الأرقام السريعة (جدول شولت) ================= -->
+            <div id="view-schulte" class="hidden w-full flex-grow flex flex-col items-center justify-center gap-3 sm:gap-4">
+                <div class="flex items-center justify-between w-full max-w-[380px] bg-slate-900/80 px-4 py-2 rounded-xl border border-slate-800">
+                    <span class="text-xs sm:text-sm text-slate-400">ابحث عن الرقم:</span>
+                    <span id="schulte-target" class="text-xl sm:text-2xl font-black text-cyan-400 bg-cyan-950/60 px-4 py-0.5 rounded-lg border border-cyan-500/30">1</span>
+                </div>
+
+                <!-- شبكة الأرقام المرنة -->
+                <div id="schulte-grid" class="responsive-board grid grid-cols-4 gap-2 sm:gap-2.5">
+                    <!-- يتم توليد الأرقام برمجياً -->
+                </div>
+            </div>
+
+            <!-- زر التحكم الرئيسي (بدء / إعادة اللعب) -->
+            <div class="mt-4 w-full flex justify-center">
+                <button id="main-action-btn" onclick="startCurrentGame()" class="w-full sm:w-auto px-8 py-3 sm:py-3.5 rounded-2xl bg-gradient-to-r from-indigo-600 via-blue-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 text-white font-extrabold text-base sm:text-lg shadow-lg shadow-indigo-600/30 active:scale-95 transition-all flex items-center justify-center gap-2">
+                    <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
+                        <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z" clip-rule="evenodd"></path>
+                    </svg>
+                    <span id="main-btn-text">ابدأ التحدي</span>
+                </button>
+            </div>
+
+        </section>
+
+        <!-- شرح سريع لقواعد اللعبة الحالية -->
+        <footer class="bg-slate-900/50 border border-slate-800/70 rounded-2xl p-3 sm:p-4 text-xs sm:text-sm text-slate-400 flex items-start gap-2.5">
+            <span class="text-base sm:text-lg">💡</span>
+            <p id="game-instructions" class="leading-relaxed"><strong class="text-slate-200">تسلسل الذاكرة البصرية:</strong> راقب المربعات التي تضيء بالترتيب، ثم المسها أو انقر عليها بنفس التسلسل الدقيق.</p>
+        </footer>
+
+    </main>
+
+    <!-- نافذة النتيجة النهائية (Modal) -->
+    <div id="result-modal" class="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+        <div class="bg-cardBg border border-slate-700 rounded-3xl max-w-sm w-full p-6 text-center shadow-2xl transform transition-all scale-100">
+            <div id="modal-icon" class="w-16 h-16 mx-auto rounded-2xl bg-indigo-500/20 text-indigo-400 flex items-center justify-center text-4xl mb-4">
+                🏆
+            </div>
+            <h2 id="modal-title" class="text-2xl font-black text-white mb-1">انتهى التحدي!</h2>
+            <p id="modal-subtitle" class="text-sm text-slate-400 mb-5">أداء رائع! استمر في تدريب عقلك.</p>
+            
+            <div class="bg-slate-900/90 rounded-2xl p-4 mb-6 border border-slate-800 flex justify-around">
+                <div>
+                    <div class="text-xs text-slate-400">النتيجة المحققة</div>
+                    <div id="modal-score" class="text-2xl font-black text-emerald-400 mt-1">0</div>
+                </div>
+                <div class="w-px bg-slate-800"></div>
+                <div>
+                    <div class="text-xs text-slate-400">أفضل نتيجة</div>
+                    <div id="modal-best" class="text-2xl font-black text-amber-400 mt-1">0</div>
+                </div>
+            </div>
+
+            <button onclick="closeModalAndRestart()" class="w-full py-3.5 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 text-white font-bold text-base shadow-lg active:scale-95 transition-all">
+                العب مرة أخرى
+            </button>
+        </div>
+    </div>
+
+    <!-- نافذة مشاركة اللعبة وتشغيلها على أي جهاز (Share Modal) -->
+    <div id="share-modal" class="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 items-center justify-center p-4 flex">
+        <div class="bg-cardBg border border-slate-700 rounded-3xl max-w-md w-full p-6 text-right shadow-2xl">
+            <div class="flex items-center justify-between mb-4">
+                <h3 class="text-xl font-black text-white flex items-center gap-2">
+                    <span>📲</span>
+                    <span>مشاركة وتشغيل اللعبة</span>
+                </h3>
+                <button onclick="closeShareModal()" class="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white">✕</button>
+            </div>
+            
+            <p class="text-sm text-slate-300 leading-relaxed mb-4">
+                هذه اللعبة مصممة كملف مستقل يعمل على <strong>الجوال واللابتوب</strong> مباشرة بدون تثبيت برامج:
+            </p>
+
+            <div class="space-y-2.5 bg-slate-900/90 p-4 rounded-2xl border border-slate-800 text-xs sm:text-sm text-slate-300 mb-5">
+                <div class="flex items-start gap-2">
+                    <span class="text-cyan-400 font-bold">1.</span>
+                    <span><strong>على الجوال:</strong> يمكنك مشاركة الرابط أو إرسال ملف <code class="text-amber-300">mind_focus_game.html</code> عبر واتساب أو تيليجرام وفتحه بأي متصفح (Safari أو Chrome).</span>
+                </div>
+                <div class="flex items-start gap-2">
+                    <span class="text-cyan-400 font-bold">2.</span>
+                    <span><strong>على اللابتوب:</strong> اضغط مرتين على الملف المحفوظ ليفتح فوراً، وتدعم اللعبة اللمس والفأرة واختصارات لوحة المفاتيح (1-4).</span>
+                </div>
+            </div>
+
+            <div id="share-feedback" class="text-center text-xs font-bold text-emerald-400 bg-emerald-950/60 border border-emerald-500/30 py-2 px-3 rounded-xl mb-3">تم نسخ رابط/وصف اللعبة للحافظة! يمكنك لصقه وإرساله لأصدقائك.</div>
+
+            <div class="grid grid-cols-2 gap-3">
+                <button onclick="shareGameNative()" class="py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-sm shadow-lg active:scale-95 transition-all flex items-center justify-center gap-1.5">
+                    <span>مشاركة سريعة</span>
+                </button>
+                <button onclick="downloadGameFile()" class="py-3 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-bold text-sm active:scale-95 transition-all flex items-center justify-center gap-1.5">
+                    <span>حفظ كملف HTML</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * =================================================================
+         * نظام الصوتيات المدمج باستخدام Web Audio API (يعمل بدون إنترنت وعلى iOS/Android)
+         * =================================================================
+         */
+        let soundEnabled = true;
+        let audioCtx = null;
+
+        function initAudio() {
+            if (!audioCtx) {
+                const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+                if (AudioContextClass) {
+                    audioCtx = new AudioContextClass();
+                }
+            }
+            if (audioCtx && audioCtx.state === 'suspended') {
+                audioCtx.resume().catch(() => {});
+            }
+        }
+
+        // تفعيل الصوت تلقائياً عند أول لمسة أو نقرة في الجوال/اللابتوب
+        ['touchstart', 'pointerdown', 'keydown'].forEach(evt => {
+            window.addEventListener(evt, initAudio, { once: true, passive: true });
+        });
+
+        function playFreq(freq, duration = 0.12, type = 'triangle', volume = 0.15) {
+            if (!soundEnabled) return;
+            try {
+                initAudio();
+                if (!audioCtx) return;
+
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.type = type;
+                osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+
+                gain.gain.setValueAtTime(volume, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+
+                osc.start();
+                osc.stop(audioCtx.currentTime + duration);
+            } catch (e) {
+                // تجاهل أخطاء الصوت في حال كتم النظام
+            }
+        }
+
+        // ترددات سلم موسيقي متناغم للمربعات
+        const scaleFreqs = [
+            261.63, 293.66, 329.63, 349.23, 392.00, 440.00, 493.88, 523.25,
+            587.33, 659.25, 698.46, 783.99, 880.00, 987.77, 1046.50, 1174.66,
+            1318.51, 1396.91, 1567.98, 1760.00, 1975.53, 2093.00, 2349.32, 2637.02, 2793.83
+        ];
+
+        function playTileSound(index) {
+            playFreq(scaleFreqs[index % scaleFreqs.length], 0.14, 'triangle', 0.16);
+        }
+
+        function playSuccessSound() {
+            if (!soundEnabled) return;
+            playFreq(659.25, 0.1, 'sine', 0.15);
+            setTimeout(() => playFreq(783.99, 0.1, 'sine', 0.15), 80);
+            setTimeout(() => playFreq(1046.50, 0.22, 'sine', 0.18), 160);
+        }
+
+        function playErrorSound() {
+            if (!soundEnabled) return;
+            playFreq(174.61, 0.16, 'sawtooth', 0.12);
+            setTimeout(() => playFreq(146.83, 0.28, 'sawtooth', 0.12), 110);
+        }
+
+        function toggleSound() {
+            soundEnabled = !soundEnabled;
+            document.getElementById('icon-sound-on').classList.toggle('hidden', !soundEnabled);
+            document.getElementById('icon-sound-off').classList.toggle('hidden', soundEnabled);
+            if (soundEnabled) playFreq(523.25, 0.08, 'sine', 0.15);
+        }
+
+        /**
+         * =================================================================
+         * ميزة المشاركة وحفظ الملف المستقل (Web Share API & Download)
+         * =================================================================
+         */
+        function openShareModal() {
+            const modal = document.getElementById('share-modal');
+            document.getElementById('share-feedback').classList.add('hidden');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function closeShareModal() {
+            const modal = document.getElementById('share-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        function showShareFeedback(msg) {
+            const el = document.getElementById('share-feedback');
+            el.textContent = msg;
+            el.classList.remove('hidden');
+        }
+
+        async function shareGameNative() {
+            const shareData = {
+                title: 'عقل وتركيز | ألعاب الذكاء وتنشيط الذاكرة',
+                text: 'اختبر سرعة بديهتك وقوة ذاكرتك في لعبة عقل وتركيز على الجوال أو اللابتوب!',
+                url: window.location.href.startsWith('http') ? window.location.href : undefined
+            };
+
+            if (navigator.share && shareData.url) {
+                try {
+                    await navigator.share(shareData);
+                    showShareFeedback('تمت مشاركة اللعبة بنجاح!');
+                    return;
+                } catch (err) {
+                    // في حال إلغاء المستخدم للمشاركة
+                }
+            }
+
+            // بديل النسخ للحافظة
+            const textToCopy = shareData.url || 'لعبة عقل وتركيز - احفظ الصفحة كملف HTML وافتحها على أي جهاز!';
+            const tempInput = document.createElement('textarea');
+            tempInput.value = textToCopy;
+            document.body.appendChild(tempInput);
+            tempInput.select();
+            document.execCommand('copy');
+            document.body.removeChild(tempInput);
+            showShareFeedback('تم نسخ رابط/وصف اللعبة للحافظة! يمكنك لصقه وإرساله لأصدقائك.');
+        }
+
+        function downloadGameFile() {
+            try {
+                const htmlContent = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+                const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = 'mind_focus_game.html';
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+                showShareFeedback('تم تحميل ملف اللعبة! يمكنك إرساله عبر واتساب أو فتحه على أي جهاز.');
+            } catch (e) {
+                showShareFeedback('اضغط Ctrl+S (أو مشاركة -> حفظ) لحفظ الصفحة كملف مستقل.');
+            }
+        }
+
+        /**
+         * =================================================================
+         * إدارة الحالة العامة والتخزين المحلي (LocalStorage)
+         * =================================================================
+         */
+        let currentGame = 'memory'; // 'memory' | 'stroop' | 'schulte'
+        let difficulty = 'medium';  // 'easy' | 'medium' | 'hard'
+        let isPlaying = false;
+
+        const defaultScores = {
+            memory: { easy: 0, medium: 0, hard: 0 },
+            stroop: { easy: 0, medium: 0, hard: 0 },
+            schulte: { easy: null, medium: null, hard: null }
+        };
+
+        let bestScores = defaultScores;
+        try {
+            const saved = localStorage.getItem('mindFocusBestScores');
+            if (saved) bestScores = JSON.parse(saved);
+        } catch (e) {}
+
+        function saveBestScore(game, score) {
+            try {
+                if (game === 'schulte') {
+                    const currentBest = bestScores.schulte[difficulty];
+                    if (currentBest === null || score < currentBest) {
+                        bestScores.schulte[difficulty] = score;
+                        localStorage.setItem('mindFocusBestScores', JSON.stringify(bestScores));
+                        return true;
+                    }
+                } else {
+                    if (score > bestScores[game][difficulty]) {
+                        bestScores[game][difficulty] = score;
+                        localStorage.setItem('mindFocusBestScores', JSON.stringify(bestScores));
+                        return true;
+                    }
+                }
+            } catch (e) {}
+            return false;
+        }
+
+        function getFormattedBestScore() {
+            const val = bestScores[currentGame][difficulty];
+            if (currentGame === 'schulte') {
+                return val !== null ? `${val.toFixed(1)} ث` : '--';
+            }
+            return val;
+        }
+
+        /**
+         * =================================================================
+         * التنقل بين الألعاب ومستويات الصعوبة
+         * =================================================================
+         */
+        function setDifficulty(level) {
+            if (isPlaying) stopAllTimers();
+            isPlaying = false;
+            difficulty = level;
+
+            document.querySelectorAll('.diff-btn').forEach(btn => {
+                btn.className = 'diff-btn px-2 sm:px-2.5 py-1 text-xs sm:text-sm font-bold rounded-lg transition-all text-slate-300 hover:text-white';
+            });
+            document.getElementById(`diff-${level}`).className = 'diff-btn px-2 sm:px-2.5 py-1 text-xs sm:text-sm font-bold rounded-lg transition-all bg-indigo-600 text-white shadow';
+
+            playFreq(440, 0.06, 'sine', 0.12);
+            resetGameUI();
+        }
+
+        function switchGame(gameName) {
+            if (currentGame === gameName && !isPlaying) return;
+            stopAllTimers();
+            isPlaying = false;
+            currentGame = gameName;
+
+            document.querySelectorAll('.game-tab').forEach(tab => {
+                tab.className = 'game-tab flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 py-2 px-1.5 rounded-xl font-bold text-xs sm:text-base transition-all text-slate-400 hover:text-white hover:bg-slate-800/60';
+            });
+            document.getElementById(`tab-${gameName}`).className = 'game-tab flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 py-2 px-1.5 rounded-xl font-bold text-xs sm:text-base transition-all bg-gradient-to-r from-indigo-600 to-blue-600 text-white shadow-lg';
+
+            ['memory', 'stroop', 'schulte'].forEach(g => {
+                document.getElementById(`view-${g}`).classList.toggle('hidden', g !== gameName);
+            });
+
+            playFreq(659.25, 0.06, 'sine', 0.12);
+            resetGameUI();
+        }
+
+        function stopAllTimers() {
+            clearInterval(stroopInterval);
+            clearInterval(schulteTimerInterval);
+            memoryTimeouts.forEach(t => clearTimeout(t));
+            memoryTimeouts = [];
+        }
+
+        function updateBanner(text, type = 'neutral') {
+            const banner = document.getElementById('status-banner');
+            banner.textContent = text;
+            banner.className = 'w-full text-center py-2 px-3 rounded-xl border text-xs sm:text-base font-bold mb-3 transition-all ';
+            if (type === 'success') {
+                banner.className += 'bg-emerald-950/70 border-emerald-500/40 text-emerald-300';
+            } else if (type === 'error') {
+                banner.className += 'bg-rose-950/70 border-rose-500/40 text-rose-300';
+            } else if (type === 'active') {
+                banner.className += 'bg-indigo-950/70 border-indigo-500/40 text-indigo-300';
+            } else {
+                banner.className += 'bg-slate-800/70 border-slate-700/50 text-slate-200';
+            }
+        }
+
+        function resetGameUI() {
+            const btnText = document.getElementById('main-btn-text');
+            btnText.textContent = "ابدأ التحدي";
+            document.getElementById('main-action-btn').classList.remove('opacity-50', 'pointer-events-none');
+
+            const instructions = document.getElementById('game-instructions');
+
+            if (currentGame === 'memory') {
+                document.getElementById('stat-1-label').textContent = 'المستوى';
+                document.getElementById('stat-1-val').textContent = '1';
+                document.getElementById('stat-2-label').textContent = 'النقاط';
+                document.getElementById('stat-2-val').textContent = '0';
+                document.getElementById('stat-3-label').textContent = 'أعلى نقاط';
+                document.getElementById('stat-3-val').textContent = getFormattedBestScore();
+                updateBanner('اضغط على "ابدأ التحدي" لمشاهدة تسلسل المربعات!');
+                instructions.innerHTML = '<strong class="text-slate-200">تسلسل الذاكرة البصرية:</strong> راقب المربعات التي تضيء بالترتيب، ثم المسها أو انقر عليها بنفس التسلسل الدقيق.';
+                setupMemoryGrid();
+            } 
+            else if (currentGame === 'stroop') {
+                document.getElementById('stat-1-label').textContent = 'الوقت المتبقي';
+                document.getElementById('stat-1-val').textContent = getStroopDuration() + ' ث';
+                document.getElementById('stat-2-label').textContent = 'النقاط';
+                document.getElementById('stat-2-val').textContent = '0';
+                document.getElementById('stat-3-label').textContent = 'أعلى نقاط';
+                document.getElementById('stat-3-val').textContent = getFormattedBestScore();
+                document.getElementById('stroop-timer-bar').style.width = '100%';
+                document.getElementById('stroop-word').textContent = 'جاهز؟';
+                document.getElementById('stroop-word').style.color = '#f8fafc';
+                updateBanner('اختر لون الخط الفعلي للكلمة وتجاهل الكلمة المكتوبة!');
+                instructions.innerHTML = '<strong class="text-slate-200">تحدي ستروب:</strong> انقر على <u>لون الخط</u> وتجاهل الكلمة المكتوبة. (على اللابتوب: يمكنك استخدام أرقام لوحة المفاتيح 1 إلى 4 للسرعة القصوى).';
+                setupStroopOptions(false);
+            } 
+            else if (currentGame === 'schulte') {
+                const size = getSchulteSize();
+                document.getElementById('stat-1-label').textContent = 'حجم الشبكة';
+                document.getElementById('stat-1-val').textContent = `${size}×${size}`;
+                document.getElementById('stat-2-label').textContent = 'الوقت المنقضي';
+                document.getElementById('stat-2-val').textContent = '0.0 ث';
+                document.getElementById('stat-3-label').textContent = 'أسرع وقت';
+                document.getElementById('stat-3-val').textContent = getFormattedBestScore();
+                document.getElementById('schulte-target').textContent = '1';
+                updateBanner(`رتب الأرقام تصاعدياً من 1 إلى ${size * size} بأقصى سرعة!`);
+                instructions.innerHTML = '<strong class="text-slate-200">جدول شولت:</strong> ركز نظرك في منتصف الشبكة والمس الأرقام تصاعدياً (1، 2، 3...) بأسرع وقت لتقوية الرؤية المحيطية.';
+                setupSchulteGrid(false);
+            }
+        }
+
+        function startCurrentGame() {
+            initAudio();
+            if (currentGame === 'memory') startMemoryGame();
+            else if (currentGame === 'stroop') startStroopGame();
+            else if (currentGame === 'schulte') startSchulteGame();
+        }
+
+        function showResultModal(title, subtitle, scoreDisplay, bestDisplay, icon = '🏆') {
+            document.getElementById('modal-icon').textContent = icon;
+            document.getElementById('modal-title').textContent = title;
+            document.getElementById('modal-subtitle').textContent = subtitle;
+            document.getElementById('modal-score').textContent = scoreDisplay;
+            document.getElementById('modal-best').textContent = bestDisplay;
+            
+            const modal = document.getElementById('result-modal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function closeModalAndRestart() {
+            const modal = document.getElementById('result-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+            startCurrentGame();
+        }
+
+        /**
+         * =================================================================
+         * المنطق البرمجي للعبة 1: تسلسل الذاكرة البصرية (Memory Sequence)
+         * =================================================================
+         */
+        let memorySequence = [];
+        let playerSequence = [];
+        let memoryLevel = 1;
+        let memoryScore = 0;
+        let isShowingSequence = false;
+        let memoryTimeouts = [];
+
+        function getMemoryGridSize() {
+            if (difficulty === 'easy') return 3;   // 3x3 = 9 مربعات
+            if (difficulty === 'medium') return 4; // 4x4 = 16 مربع
+            return 5;                              // 5x5 = 25 مربع
+        }
+
+        function setupMemoryGrid() {
+            const grid = document.getElementById('memory-grid');
+            const size = getMemoryGridSize();
+            grid.style.gridTemplateColumns = `repeat(${size}, minmax(0, 1fr))`;
+            grid.innerHTML = '';
+
+            for (let i = 0; i < size * size; i++) {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'memory-tile w-full h-full rounded-xl sm:rounded-2xl bg-slate-800/90 border border-slate-700/80 hover:border-slate-500 cursor-pointer disabled:cursor-default';
+                btn.dataset.index = i;
+                btn.disabled = true;
+                // استخدام pointerdown لاستجابة فورية باللمس والفأرة
+                btn.addEventListener('pointerdown', (e) => {
+                    e.preventDefault();
+                    if (!btn.disabled) handleMemoryTileClick(i, btn);
+                });
+                grid.appendChild(btn);
+            }
+        }
+
+        function startMemoryGame() {
+            stopAllTimers();
+            isPlaying = true;
+            memorySequence = [];
+            playerSequence = [];
+            memoryLevel = 1;
+            memoryScore = 0;
+
+            document.getElementById('stat-1-val').textContent = memoryLevel;
+            document.getElementById('stat-2-val').textContent = memoryScore;
+            document.getElementById('main-btn-text').textContent = "إعادة البدء";
+
+            setupMemoryGrid();
+            nextMemoryRound();
+        }
+
+        function nextMemoryRound() {
+            playerSequence = [];
+            isShowingSequence = true;
+            setMemoryTilesDisabled(true);
+            updateBanner(`المستوى ${memoryLevel}: راقب التسلسل جيداً...`, 'active');
+
+            const totalTiles = getMemoryGridSize() ** 2;
+            const randomTile = Math.floor(Math.random() * totalTiles);
+            memorySequence.push(randomTile);
+
+            const speed = difficulty === 'easy' ? 620 : (difficulty === 'medium' ? 480 : 360);
+            const tiles = document.querySelectorAll('.memory-tile');
+
+            memorySequence.forEach((tileIndex, idx) => {
+                const t1 = setTimeout(() => {
+                    const tile = tiles[tileIndex];
+                    if (tile) {
+                        tile.classList.add('lit');
+                        playTileSound(tileIndex);
+                    }
+                    const t2 = setTimeout(() => {
+                        if (tile) tile.classList.remove('lit');
+                    }, speed * 0.65);
+                    memoryTimeouts.push(t2);
+                }, (idx + 1) * speed);
+                memoryTimeouts.push(t1);
+            });
+
+            const endTimeout = setTimeout(() => {
+                isShowingSequence = false;
+                setMemoryTilesDisabled(false);
+                updateBanner('دورك الآن! كرر التسلسل بنفس الترتيب', 'neutral');
+            }, (memorySequence.length + 0.8) * speed);
+            memoryTimeouts.push(endTimeout);
+        }
+
+        function setMemoryTilesDisabled(disabled) {
+            document.querySelectorAll('.memory-tile').forEach(tile => {
+                tile.disabled = disabled;
+            });
+        }
+
+        function handleMemoryTileClick(index, btnElement) {
+            if (!isPlaying || isShowingSequence) return;
+
+            const expectedIndex = memorySequence[playerSequence.length];
+
+            if (index === expectedIndex) {
+                playerSequence.push(index);
+                btnElement.classList.add('lit');
+                playTileSound(index);
+                setTimeout(() => btnElement.classList.remove('lit'), 180);
+
+                if (playerSequence.length === memorySequence.length) {
+                    setMemoryTilesDisabled(true);
+                    const pointsEarned = memoryLevel * (difficulty === 'hard' ? 20 : (difficulty === 'medium' ? 15 : 10));
+                    memoryScore += pointsEarned;
+                    memoryLevel++;
+
+                    document.getElementById('stat-1-val').textContent = memoryLevel;
+                    document.getElementById('stat-2-val').textContent = memoryScore;
+
+                    saveBestScore('memory', memoryScore);
+                    document.getElementById('stat-3-val').textContent = getFormattedBestScore();
+
+                    updateBanner(`ممتاز! +${pointsEarned} نقطة`, 'success');
+                    playSuccessSound();
+
+                    const t = setTimeout(() => nextMemoryRound(), 850);
+                    memoryTimeouts.push(t);
+                }
+            } else {
+                isPlaying = false;
+                setMemoryTilesDisabled(true);
+                btnElement.classList.add('error-flash');
+                document.getElementById('game-container').classList.add('animate-shake');
+                playErrorSound();
+
+                const tiles = document.querySelectorAll('.memory-tile');
+                if (tiles[expectedIndex]) {
+                    tiles[expectedIndex].classList.add('success-flash');
+                }
+
+                updateBanner('خطأ في التسلسل! انتهت الجولة.', 'error');
+
+                setTimeout(() => {
+                    document.getElementById('game-container').classList.remove('animate-shake');
+                    const isRecord = saveBestScore('memory', memoryScore);
+                    showResultModal(
+                        isRecord ? 'رقم قياسي جديد! 🎉' : 'انتهت اللعبة!',
+                        `وصلت إلى المستوى ${memoryLevel} في تحدي الذاكرة البصرية.`,
+                        memoryScore,
+                        getFormattedBestScore(),
+                        isRecord ? '👑' : '🧩'
+                    );
+                }, 850);
+            }
+        }
+
+        /**
+         * =================================================================
+         * المنطق البرمجي للعبة 2: تحدي ستروب للألوان والتركيز (Stroop Test)
+         * الشبكة 2x2 واضحة ومريحة للإبهام على الجوال + دعم لوحة المفاتيح للابتوب
+         * =================================================================
+         */
+        const stroopColors = [
+            { name: 'أحمر', hex: '#ef4444', btnBg: 'bg-red-500/20 border-red-500/60 hover:bg-red-500/30 text-red-300' },
+            { name: 'أزرق', hex: '#3b82f6', btnBg: 'bg-blue-500/20 border-blue-500/60 hover:bg-blue-500/30 text-blue-300' },
+            { name: 'أخضر', hex: '#10b981', btnBg: 'bg-emerald-500/20 border-emerald-500/60 hover:bg-emerald-500/30 text-emerald-300' },
+            { name: 'أصفر', hex: '#eab308', btnBg: 'bg-yellow-500/20 border-yellow-500/60 hover:bg-yellow-500/30 text-yellow-300' },
+            { name: 'بنفسجي', hex: '#a855f7', btnBg: 'bg-purple-500/20 border-purple-500/60 hover:bg-purple-500/30 text-purple-300' },
+            { name: 'برتقالي', hex: '#f97316', btnBg: 'bg-orange-500/20 border-orange-500/60 hover:bg-orange-500/30 text-orange-300' }
+        ];
+
+        let stroopScore = 0;
+        let stroopTimeLeft = 30;
+        let stroopInterval = null;
+        let currentCorrectColor = null;
+        let currentRoundChoices = [];
+
+        function getStroopDuration() {
+            return difficulty === 'easy' ? 40 : (difficulty === 'medium' ? 30 : 25);
+        }
+
+        function getRoundStroopChoices() {
+            // نختار 4 خيارات فقط في كل جولة لتكون في شبكة 2x2 كبيرة ومريحة جداً للإبهام على الجوال
+            const pool = difficulty === 'easy' ? stroopColors.slice(0, 4) : [...stroopColors];
+            const shuffled = pool.sort(() => Math.random() - 0.5).slice(0, 4);
+            return shuffled;
+        }
+
+        function setupStroopOptions(enabled = true, choicesList = null) {
+            const container = document.getElementById('stroop-options');
+            const displayList = choicesList || stroopColors.slice(0, 4);
+            container.innerHTML = '';
+
+            displayList.forEach((colorObj, idx) => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = `relative py-4 sm:py-4 px-4 rounded-2xl border-2 font-extrabold text-lg sm:text-xl transition-transform active:scale-95 flex items-center justify-center ${colorObj.btnBg} ${!enabled ? 'opacity-50 pointer-events-none' : ''}`;
+                
+                // تلميح رقم الاختصار لمستخدمي اللابتوب (مخفي على الجوال الصغير)
+                const kbdHint = `<span class="hidden sm:inline-block absolute top-1.5 left-2.5 text-[10px] font-mono opacity-60 border border-current rounded px-1">${idx + 1}</span>`;
+                btn.innerHTML = `${kbdHint}<span>${colorObj.name}</span>`;
+                
+                btn.addEventListener('pointerdown', (e) => {
+                    e.preventDefault();
+                    if (enabled) handleStroopAnswer(colorObj.name);
+                });
+                container.appendChild(btn);
+            });
+        }
+
+        function startStroopGame() {
+            stopAllTimers();
+            isPlaying = true;
+            stroopScore = 0;
+            const totalDuration = getStroopDuration();
+            stroopTimeLeft = totalDuration;
+
+            document.getElementById('stat-1-val').textContent = stroopTimeLeft + ' ث';
+            document.getElementById('stat-2-val').textContent = stroopScore;
+            document.getElementById('main-btn-text').textContent = "إعادة البدء";
+            updateBanner('اختر لون الخط بسرعة ودقة!', 'active');
+
+            nextStroopQuestion();
+
+            stroopInterval = setInterval(() => {
+                stroopTimeLeft -= 0.1;
+                if (stroopTimeLeft <= 0) {
+                    stroopTimeLeft = 0;
+                    endStroopGame();
+                }
+                document.getElementById('stat-1-val').textContent = Math.ceil(stroopTimeLeft) + ' ث';
+                const pct = (stroopTimeLeft / totalDuration) * 100;
+                const bar = document.getElementById('stroop-timer-bar');
+                bar.style.width = `${pct}%`;
+                
+                if (pct < 25) {
+                    bar.className = 'bg-rose-500 h-full transition-all duration-100';
+                } else {
+                    bar.className = 'bg-gradient-to-l from-emerald-400 to-cyan-500 h-full transition-all duration-100';
+                }
+            }, 100);
+        }
+
+        function nextStroopQuestion() {
+            currentRoundChoices = getRoundStroopChoices();
+            
+            // اختيار لون الخط الصحيح من ضمن الخيارات الأربعة المعروضة
+            const colorObj = currentRoundChoices[Math.floor(Math.random() * currentRoundChoices.length)];
+            
+            // اختيار كلمة مكتوبة مختلفة عن لون الخط
+            let textObj;
+            do {
+                textObj = stroopColors[Math.floor(Math.random() * stroopColors.length)];
+            } while (textObj.name === colorObj.name);
+
+            currentCorrectColor = colorObj.name;
+
+            // ترتيب الأزرار ثابت في السهل والمتوسط، ومبعثر في الصعب
+            const orderedButtons = (difficulty === 'easy') 
+                ? [...currentRoundChoices].sort((a, b) => stroopColors.indexOf(a) - stroopColors.indexOf(b))
+                : currentRoundChoices;
+            currentRoundChoices = orderedButtons;
+
+            const wordEl = document.getElementById('stroop-word');
+            wordEl.textContent = textObj.name;
+            wordEl.style.color = colorObj.hex;
+            wordEl.classList.remove('animate-pop');
+            void wordEl.offsetWidth;
+            wordEl.classList.add('animate-pop');
+
+            setupStroopOptions(true, orderedButtons);
+        }
+
+        function handleStroopAnswer(selectedColorName) {
+            if (!isPlaying) return;
+
+            const card = document.getElementById('stroop-card');
+            if (selectedColorName === currentCorrectColor) {
+                const bonus = difficulty === 'hard' ? 15 : 10;
+                stroopScore += bonus;
+                document.getElementById('stat-2-val').textContent = stroopScore;
+                playFreq(783.99, 0.07, 'sine', 0.14);
+
+                card.classList.add('border-emerald-500');
+                setTimeout(() => card.classList.remove('border-emerald-500'), 160);
+                nextStroopQuestion();
+            } else {
+                stroopScore = Math.max(0, stroopScore - 5);
+                stroopTimeLeft = Math.max(0, stroopTimeLeft - 1.5);
+                document.getElementById('stat-2-val').textContent = stroopScore;
+                playErrorSound();
+
+                card.classList.add('border-rose-500', 'animate-shake');
+                updateBanner('انتبه! اختر لون الخط وليس الكلمة (-1.5 ثانية)', 'error');
+                setTimeout(() => {
+                    card.classList.remove('border-rose-500', 'animate-shake');
+                    if (isPlaying) updateBanner('اختر لون الخط بسرعة ودقة!', 'active');
+                }, 400);
+                nextStroopQuestion();
+            }
+        }
+
+        function endStroopGame() {
+            stopAllTimers();
+            isPlaying = false;
+            setupStroopOptions(false);
+            playSuccessSound();
+
+            const isRecord = saveBestScore('stroop', stroopScore);
+            document.getElementById('stat-3-val').textContent = getFormattedBestScore();
+
+            showResultModal(
+                isRecord ? 'رقم قياسي جديد! 🔥' : 'انتهى الوقت!',
+                'تم اختبار سرعة معالجة الدماغ والتركيز الانتقائي لديك.',
+                stroopScore + ' نقطة',
+                getFormattedBestScore() + ' نقطة',
+                isRecord ? '👑' : '🎨'
+            );
+        }
+
+        // دعم اختصارات لوحة المفاتيح (1, 2, 3, 4) لمستخدمي اللابتوب في تحدي ستروب
+        window.addEventListener('keydown', (e) => {
+            if (currentGame === 'stroop' && isPlaying && currentRoundChoices.length === 4) {
+                const keyMap = { '1': 0, '2': 1, '3': 2, '4': 3 };
+                if (e.key in keyMap) {
+                    const choice = currentRoundChoices[keyMap[e.key]];
+                    if (choice) handleStroopAnswer(choice.name);
+                }
+            }
+        });
+
+        /**
+         * =================================================================
+         * المنطق البرمجي للعبة 3: تحدي الأرقام السريعة / جدول شولت (Schulte Table)
+         * =================================================================
+         */
+        let schulteNextNumber = 1;
+        let schulteStartTime = 0;
+        let schulteTimerInterval = null;
+
+        function getSchulteSize() {
+            if (difficulty === 'easy') return 3;   // 1 إلى 9
+            if (difficulty === 'medium') return 4; // 1 إلى 16
+            return 5;                              // 1 إلى 25
+        }
+
+        function setupSchulteGrid(interactive = true) {
+            const grid = document.getElementById('schulte-grid');
+            const size = getSchulteSize();
+            const total = size * size;
+            grid.style.gridTemplateColumns = `repeat(${size}, minmax(0, 1fr))`;
+            grid.innerHTML = '';
+
+            const numbers = Array.from({ length: total }, (_, i) => i + 1);
+            if (interactive) {
+                for (let i = numbers.length - 1; i > 0; i--) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    [numbers[i], numbers[j]] = [numbers[j], numbers[i]];
+                }
+            }
+
+            numbers.forEach(num => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = `w-full h-full rounded-xl sm:rounded-2xl bg-slate-800/90 border border-slate-700/80 font-black text-slate-100 shadow-md transition-transform active:scale-90 flex items-center justify-center ${interactive ? 'hover:bg-slate-700 hover:border-cyan-500/50 cursor-pointer' : 'opacity-60 cursor-default'}`;
+                btn.style.fontSize = size === 5 ? 'clamp(1.1rem, 4.5vw, 1.5rem)' : 'clamp(1.3rem, 5.5vw, 1.85rem)';
+                btn.textContent = interactive ? num : '?';
+                
+                if (interactive) {
+                    btn.addEventListener('pointerdown', (e) => {
+                        e.preventDefault();
+                        if (!btn.disabled) handleSchulteClick(num, btn);
+                    });
+                }
+                grid.appendChild(btn);
+            });
+        }
+
+        function startSchulteGame() {
+            stopAllTimers();
+            isPlaying = true;
+            schulteNextNumber = 1;
+            const total = getSchulteSize() ** 2;
+
+            document.getElementById('schulte-target').textContent = schulteNextNumber;
+            document.getElementById('stat-2-val').textContent = '0.0 ث';
+            document.getElementById('main-btn-text').textContent = "إعادة البدء";
+            updateBanner(`انطلق! المس الأرقام بالترتيب من 1 إلى ${total}`, 'active');
+
+            setupSchulteGrid(true);
+
+            schulteStartTime = performance.now();
+            schulteTimerInterval = setInterval(() => {
+                const elapsed = (performance.now() - schulteStartTime) / 1000;
+                document.getElementById('stat-2-val').textContent = elapsed.toFixed(1) + ' ث';
+            }, 100);
+        }
+
+        function handleSchulteClick(num, btnElement) {
+            if (!isPlaying) return;
+
+            const total = getSchulteSize() ** 2;
+
+            if (num === schulteNextNumber) {
+                playTileSound(num - 1);
+                
+                btnElement.classList.remove('bg-slate-800/90', 'hover:bg-slate-700', 'text-slate-100');
+                btnElement.classList.add('bg-emerald-500/20', 'border-emerald-500/50', 'text-emerald-400', 'scale-95');
+                btnElement.disabled = true;
+
+                if (difficulty === 'hard' && schulteNextNumber % 5 === 0 && schulteNextNumber < total) {
+                    reshuffleRemainingSchulte();
+                }
+
+                schulteNextNumber++;
+
+                if (schulteNextNumber > total) {
+                    stopAllTimers();
+                    isPlaying = false;
+                    const finalTime = (performance.now() - schulteStartTime) / 1000;
+                    document.getElementById('stat-2-val').textContent = finalTime.toFixed(2) + ' ث';
+                    document.getElementById('schulte-target').textContent = '✓';
+                    playSuccessSound();
+
+                    const isRecord = saveBestScore('schulte', finalTime);
+                    document.getElementById('stat-3-val').textContent = getFormattedBestScore();
+
+                    showResultModal(
+                        isRecord ? 'سرعة خارقة! رقم قياسي ⚡' : 'أحسنت! اكتمل الجدول',
+                        `أنهيت شبكة ${getSchulteSize()}×${getSchulteSize()} بنجاح وتركيز عالٍ.`,
+                        finalTime.toFixed(2) + ' ثانية',
+                        getFormattedBestScore(),
+                        isRecord ? '👑' : '⚡'
+                    );
+                } else {
+                    document.getElementById('schulte-target').textContent = schulteNextNumber;
+                }
+            } else {
+                playErrorSound();
+                btnElement.classList.add('bg-rose-500/30', 'border-rose-500', 'animate-shake');
+                setTimeout(() => {
+                    btnElement.classList.remove('bg-rose-500/30', 'border-rose-500', 'animate-shake');
+                }, 300);
+            }
+        }
+
+        function reshuffleRemainingSchulte() {
+            const grid = document.getElementById('schulte-grid');
+            const buttons = Array.from(grid.children);
+            for (let i = buttons.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                grid.appendChild(buttons[j]);
+            }
+            updateBanner('تم خلط مواقع الأرقام! حافظ على تركيزك 🔥', 'active');
+        }
+
+        // تهيئة الواجهة عند تحميل الصفحة
+        window.onload = function() {
+            resetGameUI();
+        };
+    </script>
+
+</body></html>
